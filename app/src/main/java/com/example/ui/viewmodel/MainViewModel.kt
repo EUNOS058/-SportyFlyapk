@@ -101,7 +101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun playChannel(channel: Channel) {
         _activeChannel.value = channel
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             channelRepository.recordWatchHistory(channel.id)
             if (settings.value.rememberLastChannel) {
                 settingsRepository.updateLastChannelId(channel.id)
@@ -126,7 +126,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleFavorite(channel: Channel) {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             channelRepository.toggleFavorite(channel.id, channel.isFavorite)
         }
     }
@@ -140,13 +140,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearWatchHistory() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             channelRepository.clearWatchHistory()
         }
     }
 
     fun clearFavorites() {
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             channelRepository.clearFavorites()
         }
     }

@@ -2,8 +2,10 @@ package com.example.ui.components
 
 import android.content.Context
 import android.net.Uri
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import com.example.R
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -95,8 +97,8 @@ fun ExoVideoPlayer(
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Mobile Safari/537.36 SportyFly/1.0")
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8000) // 8 second connection timeout to prevent UI freezes on dead streams
-            .setReadTimeoutMs(8000)    // 8 second read timeout
+            .setConnectTimeoutMs(5000) // 5 second connection timeout max
+            .setReadTimeoutMs(5000)    // 5 second read timeout max
             .setDefaultRequestProperties(
                 mapOf(
                     "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Mobile Safari/537.36 SportyFly/1.0",
@@ -227,18 +229,12 @@ fun ExoVideoPlayer(
                 showControls = !showControls
             }
     ) {
-        // ExoPlayer AndroidView
+        // ExoPlayer AndroidView using TextureView
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.player_view_texture, null, false) as PlayerView).apply {
                     player = exoPlayer
-                    useController = false // Custom Compose controls overlay
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                     keepScreenOn = true
-                    layoutParams = FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
                 }
             },
             update = { playerView ->

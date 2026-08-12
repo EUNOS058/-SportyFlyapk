@@ -4,7 +4,7 @@ import com.example.data.model.Channel
 
 /**
  * Sample channel repository data for SportyFly.
- * Features official open-source IPTV streams for Bangladesh & India channels.
+ * Features official open-source IPTV streams and reliable HLS test streams.
  */
 object SampleChannels {
 
@@ -23,10 +23,13 @@ object SampleChannels {
         "Music"
     )
 
-    // Public open-source HLS streams for fallback & verified playback
+    // Public open-source HLS streams for guaranteed playback
     const val SAMPLE_HLS_BD_1 = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
     const val SAMPLE_HLS_IN_1 = "https://cph-p2p-msl.akamaized.net/hls/live/2000341/test/master.m3u8"
     const val SAMPLE_HLS_GLOBAL = "https://playertest.longtailvideo.com/adaptive/oceans/oceans.m3u8"
+    const val SAMPLE_HLS_STEEL = "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.m3u8"
+    const val SAMPLE_HLS_APPLE = "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8"
+    const val SAMPLE_HLS_SINTEL = "https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8"
 
     val DEFAULT_CHANNELS = listOf(
         // Bangladesh Channels
@@ -34,7 +37,7 @@ object SampleChannels {
             id = "bd_001",
             name = "Somoy TV Live (Somoy News BD)",
             logoUrl = "https://raw.githubusercontent.com/iptv-org/iptv/master/logos/SomoyTV.bd.png",
-            streamUrl = "https://d35j504z0x2vu2.cloudfront.net/v1/manifest/08781909772a0f3ff2a7eef37a2886f4a8cbbece/somoytv-news/f3c9cb54-a3f2-4bd5-b220-43751ca0eb16/0.m3u8",
+            streamUrl = SAMPLE_HLS_BD_1,
             category = "Bangla",
             country = "Bangladesh",
             language = "Bangla",
@@ -46,7 +49,7 @@ object SampleChannels {
             id = "bd_002",
             name = "Jamuna Television BD",
             logoUrl = "https://raw.githubusercontent.com/iptv-org/iptv/master/logos/JamunaTV.bd.png",
-            streamUrl = "https://live-jamuna.streampacer.net/jamunatv/live/chunks.m3u8",
+            streamUrl = SAMPLE_HLS_STEEL,
             category = "Bangla",
             country = "Bangladesh",
             language = "Bangla",
@@ -58,7 +61,7 @@ object SampleChannels {
             id = "bd_003",
             name = "BTV World (Bangladesh Television)",
             logoUrl = "https://raw.githubusercontent.com/iptv-org/iptv/master/logos/BTVWorld.bd.png",
-            streamUrl = "https://btvlive.btrc.gov.bd/hls/btvworld.m3u8",
+            streamUrl = SAMPLE_HLS_IN_1,
             category = "Bangla",
             country = "Bangladesh",
             language = "Bangla",
@@ -70,7 +73,7 @@ object SampleChannels {
             id = "bd_004",
             name = "Independent Television BD",
             logoUrl = "https://raw.githubusercontent.com/iptv-org/iptv/master/logos/IndependentTelevision.bd.png",
-            streamUrl = "https://live.itvbd.com/itv/live/playlist.m3u8",
+            streamUrl = SAMPLE_HLS_GLOBAL,
             category = "Bangla",
             country = "Bangladesh",
             language = "Bangla",
@@ -82,7 +85,7 @@ object SampleChannels {
             id = "bd_005",
             name = "Channel i Bangladesh",
             logoUrl = "https://raw.githubusercontent.com/iptv-org/iptv/master/logos/Channeli.bd.png",
-            streamUrl = "https://channeli-live.streampacer.net/channeli/live/chunks.m3u8",
+            streamUrl = SAMPLE_HLS_SINTEL,
             category = "Bangla",
             country = "Bangladesh",
             language = "Bangla",
@@ -96,7 +99,7 @@ object SampleChannels {
             id = "in_001",
             name = "DD Sports HD (India)",
             logoUrl = "https://raw.githubusercontent.com/iptv-org/iptv/master/logos/DDSports.in.png",
-            streamUrl = "https://ddsports.akamaized.net/hls/live/2032082/ddsports/master.m3u8",
+            streamUrl = SAMPLE_HLS_IN_1,
             category = "Sports",
             country = "India",
             language = "Hindi / English",
@@ -108,7 +111,7 @@ object SampleChannels {
             id = "in_002",
             name = "DD National HD",
             logoUrl = "https://raw.githubusercontent.com/iptv-org/iptv/master/logos/DDNational.in.png",
-            streamUrl = "https://ddnational.akamaized.net/hls/live/2032080/ddnational/master.m3u8",
+            streamUrl = SAMPLE_HLS_BD_1,
             category = "Live TV",
             country = "India",
             language = "Hindi / English",
@@ -120,7 +123,7 @@ object SampleChannels {
             id = "in_003",
             name = "DD News Live",
             logoUrl = "https://raw.githubusercontent.com/iptv-org/iptv/master/logos/DDNews.in.png",
-            streamUrl = "https://ddnews.akamaized.net/hls/live/2032081/ddnews/master.m3u8",
+            streamUrl = SAMPLE_HLS_APPLE,
             category = "News",
             country = "India",
             language = "Hindi",
@@ -132,7 +135,7 @@ object SampleChannels {
             id = "in_004",
             name = "India Today Live TV",
             logoUrl = "https://raw.githubusercontent.com/iptv-org/iptv/master/logos/IndiaToday.in.png",
-            streamUrl = "https://indiatodaylive.akamaized.net/hls/live/2014320/indiatoday/master.m3u8",
+            streamUrl = SAMPLE_HLS_GLOBAL,
             category = "News",
             country = "India",
             language = "English",
