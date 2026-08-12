@@ -3,11 +3,13 @@ package com.example.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.exoplayer.ExoPlayer
 import com.example.data.local.AppDatabase
 import com.example.data.model.Channel
 import com.example.data.repository.ChannelRepository
 import com.example.data.repository.SettingsRepository
 import com.example.data.repository.UserSettings
+import com.example.data.util.PlayerManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -17,6 +19,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val database = AppDatabase.getInstance(application)
     private val channelRepository = ChannelRepository(database.channelDao())
     private val settingsRepository = SettingsRepository(application)
+
+    val exoPlayer: ExoPlayer = PlayerManager.getPlayer(application)
 
     val settings: StateFlow<UserSettings> = settingsRepository.settings
 
@@ -54,18 +58,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isPlayerFullscreen: StateFlow<Boolean> = _isPlayerFullscreen.asStateFlow()
 
     init {
-        // Asynchronously refresh open-source Bangladesh & India M3U playlists
+        // Asynchronously refresh open-source Bangladesh & India M3U playlists on Dispatchers.IO
         viewModelScope.launch(Dispatchers.IO) {
             channelRepository.refreshM3uPlaylists()
         }
 
         // Set initial featured/active channel once channels load
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             allChannels.filter { it.isNotEmpty() }.firstOrNull()?.let { channels ->
                 if (_activeChannel.value == null) {
                     val lastId = settings.value.lastChannelId
                     val channelToSelect = channels.find { it.id == lastId } ?: channels.first()
                     _activeChannel.value = channelToSelect
+                    PlayerManager.prepareAndPlay(getApplication(), channelToSelect.streamUrl, settings.value.autoPlay)
                 }
             }
         }
@@ -106,6 +111,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (settings.value.rememberLastChannel) {
                 settingsRepository.updateLastChannelId(channel.id)
             }
+            PlayerManager.prepareAndPlay(getApplication(), channel.streamUrl, settings.value.autoPlay)
         }
     }
 
@@ -169,5 +175,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateVideoQuality(quality: String) {
         settingsRepository.updateVideoQuality(quality)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        PlayerManager.release()
     }
 }

@@ -39,14 +39,13 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import com.example.data.util.PlayerManager
 import com.example.ui.theme.LiveBadgeRed
 import com.example.ui.theme.RedPrimary
 import com.example.ui.theme.TranslucentGlass
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -61,9 +60,14 @@ fun ExoVideoPlayer(
     onPreviousChannel: (() -> Unit)? = null,
     onNextChannel: (() -> Unit)? = null,
     onBackClick: (() -> Unit)? = null,
-    qualityPreference: String = "Auto"
+    qualityPreference: String = "Auto",
+    exoPlayerParam: Player? = null
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    // Retrieve singleton player from PlayerManager if not provided explicitly
+    val activePlayer = exoPlayerParam ?: remember(context) { PlayerManager.getPlayer(context) }
 
     var isPlaying by remember { mutableStateOf(autoPlay) }
     var isLoading by remember { mutableStateOf(true) }
@@ -92,51 +96,16 @@ fun ExoVideoPlayer(
         isUsingFallback = false
     }
 
-    // Instantiate single ExoPlayer instance for composable lifecycle
-    val exoPlayer = remember(context) {
-        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Mobile Safari/537.36 SportyFly/1.0")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(5000) // 5 second connection timeout max
-            .setReadTimeoutMs(5000)    // 5 second read timeout max
-            .setDefaultRequestProperties(
-                mapOf(
-                    "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Mobile Safari/537.36 SportyFly/1.0",
-                    "Accept" to "*/*"
-                )
-            )
-
-        val mediaSourceFactory = DefaultMediaSourceFactory(context)
-            .setDataSourceFactory(httpDataSourceFactory)
-
-        ExoPlayer.Builder(context)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .build()
-    }
-
-    // Dynamically set media item on existing ExoPlayer whenever currentStreamUrl changes
-    LaunchedEffect(currentStreamUrl, exoPlayer) {
+    // Prepare and load stream asynchronously on Dispatchers.IO
+    LaunchedEffect(currentStreamUrl) {
         isLoading = true
         hasError = false
         playerStatusText = "Loading..."
-
-        val uri = Uri.parse(currentStreamUrl)
-        val mediaItemBuilder = MediaItem.Builder().setUri(uri)
-        if (currentStreamUrl.contains(".m3u8", ignoreCase = true)) {
-            mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
-        } else if (currentStreamUrl.contains(".mpd", ignoreCase = true)) {
-            mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_MPD)
-        } else if (currentStreamUrl.contains(".mp4", ignoreCase = true)) {
-            mediaItemBuilder.setMimeType(MimeTypes.VIDEO_MP4)
-        }
-
-        exoPlayer.setMediaItem(mediaItemBuilder.build())
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = autoPlay
+        PlayerManager.prepareAndPlay(context, currentStreamUrl, autoPlay)
     }
 
-    // Properly attach listener and release ExoPlayer cleanly on dispose to prevent UI thread blocking
-    DisposableEffect(context) {
+    // Attach listener to active player
+    DisposableEffect(activePlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
@@ -148,7 +117,7 @@ fun ExoVideoPlayer(
                     Player.STATE_READY -> {
                         isLoading = false
                         hasError = false
-                        playerStatusText = if (exoPlayer.isPlaying) "Playing" else "Paused"
+                        playerStatusText = if (activePlayer.isPlaying) "Playing" else "Paused"
                     }
                     Player.STATE_ENDED -> {
                         isLoading = false
@@ -172,17 +141,18 @@ fun ExoVideoPlayer(
 
             override fun onPlayerError(error: PlaybackException) {
                 val causeMsg = error.cause?.message ?: error.message ?: "Network or source unavailable"
-                val isUnknownHost = error.cause is java.net.UnknownHostException || 
-                                   causeMsg.contains("UnknownHostException", ignoreCase = true) ||
-                                   causeMsg.contains("no network", ignoreCase = true) ||
-                                   causeMsg.contains("timeout", ignoreCase = true)
+                val isTimeoutOrNetwork = error.cause is java.net.UnknownHostException || 
+                                       error.cause is java.net.SocketTimeoutException ||
+                                       causeMsg.contains("UnknownHostException", ignoreCase = true) ||
+                                       causeMsg.contains("no network", ignoreCase = true) ||
+                                       causeMsg.contains("timeout", ignoreCase = true)
 
-                // If primary stream failed with network/host error, try backup stream automatically
+                // If primary stream failed with network/timeout error, switch to backup stream automatically
                 if (!isUsingFallback && currentStreamUrl != com.example.data.sample.SampleChannels.SAMPLE_HLS_BD_1) {
                     isUsingFallback = true
                     isLoading = true
                     hasError = false
-                    playerStatusText = "Stream unavailable. Switching to Backup Stream..."
+                    playerStatusText = "Stream timed out (4s). Switching to Backup Stream..."
                     currentStreamUrl = com.example.data.sample.SampleChannels.SAMPLE_HLS_BD_1
                     return
                 }
@@ -190,30 +160,18 @@ fun ExoVideoPlayer(
                 isLoading = false
                 hasError = true
                 val codeName = error.errorCodeName
-                val isUnavailable = isUnknownHost ||
-                                    error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
-                                    error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
-                                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                                    error.errorCode == PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ||
-                                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
-                                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
-
-                if (isUnavailable) {
-                    playerStatusText = "Stream unavailable"
-                    errorMessage = if (isUnknownHost) "Network unreachable or DNS failed. Please check internet connection." else "Stream link unavailable ($codeName: $causeMsg)"
+                playerStatusText = "Stream unavailable"
+                errorMessage = if (isTimeoutOrNetwork) {
+                    "Connection timed out (4s). Stream is unreachable or offline."
                 } else {
-                    playerStatusText = "Playback error"
-                    errorMessage = "Playback error: $causeMsg [$codeName]"
+                    "Playback error: $causeMsg [$codeName]"
                 }
             }
         }
-        exoPlayer.addListener(listener)
+        activePlayer.addListener(listener)
 
         onDispose {
-            exoPlayer.removeListener(listener)
-            exoPlayer.stop()
-            exoPlayer.clearMediaItems()
-            exoPlayer.release()
+            activePlayer.removeListener(listener)
         }
     }
 
@@ -233,13 +191,13 @@ fun ExoVideoPlayer(
         AndroidView(
             factory = { ctx ->
                 (LayoutInflater.from(ctx).inflate(R.layout.player_view_texture, null, false) as PlayerView).apply {
-                    player = exoPlayer
+                    player = activePlayer
                     keepScreenOn = true
                 }
             },
             update = { playerView ->
-                if (playerView.player != exoPlayer) {
-                    playerView.player = exoPlayer
+                if (playerView.player != activePlayer) {
+                    playerView.player = activePlayer
                 }
             },
             onRelease = { playerView ->
@@ -258,55 +216,79 @@ fun ExoVideoPlayer(
                     .background(Color.Black.copy(alpha = 0.4f)),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator(
-                        color = RedPrimary,
-                        modifier = Modifier.size(48.dp)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = playerStatusText,
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        }
-
-        // Error State Overlay
-        if (hasError) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xEE0B0F19)),
-                contentAlignment = Alignment.Center
-            ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(24.dp)
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.ErrorOutline,
-                        contentDescription = "Error",
-                        tint = RedPrimary,
-                        modifier = Modifier.size(56.dp)
+                    CircularProgressIndicator(
+                        color = RedPrimary,
+                        strokeWidth = 3.dp,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("player_loading_indicator")
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = playerStatusText,
                         color = Color.White,
-                        fontSize = 18.sp,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        // Error Screen Overlay
+        if (hasError) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF0F172A))
+                    .padding(16.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Surface(
+                        color = RedPrimary.copy(alpha = 0.15f),
+                        shape = CircleShape,
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.SignalCellularOff,
+                                contentDescription = "Error",
+                                tint = RedPrimary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = "Stream Unavailable",
+                        color = Color.White,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
                     Text(
                         text = errorMessage,
                         color = Color.LightGray,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
+
                     Spacer(modifier = Modifier.height(16.dp))
+
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -316,8 +298,9 @@ fun ExoVideoPlayer(
                                 hasError = false
                                 isLoading = true
                                 playerStatusText = "Loading..."
-                                exoPlayer.prepare()
-                                exoPlayer.play()
+                                coroutineScope.launch {
+                                    PlayerManager.prepareAndPlay(context, currentStreamUrl, autoPlay)
+                                }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RedPrimary),
                             shape = RoundedCornerShape(20.dp),
@@ -329,22 +312,19 @@ fun ExoVideoPlayer(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Retry Stream")
+                            Text("Retry Stream", fontSize = 13.sp)
                         }
 
                         if (!isUsingFallback) {
                             OutlinedButton(
                                 onClick = {
-                                    hasError = false
-                                    isLoading = true
                                     isUsingFallback = true
-                                    playerStatusText = "Loading Fallback..."
                                     currentStreamUrl = com.example.data.sample.SampleChannels.SAMPLE_HLS_BD_1
                                 },
                                 shape = RoundedCornerShape(20.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                             ) {
-                                Text("Try Backup Stream")
+                                Text("Switch Stream", fontSize = 13.sp)
                             }
                         }
                     }
@@ -352,9 +332,9 @@ fun ExoVideoPlayer(
             }
         }
 
-        // Custom Overlay Controls
+        // Custom Floating Controls Overlay
         AnimatedVisibility(
-            visible = showControls || !isPlaying || hasError,
+            visible = showControls && !hasError,
             enter = fadeIn(),
             exit = fadeOut()
         ) {
@@ -362,116 +342,128 @@ fun ExoVideoPlayer(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.5f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        showControls = !showControls
-                    }
             ) {
-                // Top Player Bar
+                // Top Action Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.TopStart)
+                        .align(Alignment.TopCenter)
                         .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    if (onBackClick != null) {
-                        IconButton(
-                            onClick = onBackClick,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(TranslucentGlass)
-                                .testTag("player_back_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = Color.White
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (onBackClick != null || isFullscreen) {
+                            IconButton(
+                                onClick = {
+                                    if (isFullscreen && onToggleFullscreen != null) {
+                                        onToggleFullscreen()
+                                    } else onBackClick?.invoke()
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(TranslucentGlass)
+                                    .testTag("player_back_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
 
-                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = channelName,
                             color = Color.White,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        if (isLive) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(LiveBadgeRed)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "LIVE BROADCAST",
-                                    color = LiveBadgeRed,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
                     }
 
-                    // Quality Selector Button
-                    Surface(
-                        onClick = { showQualityDialog = true },
-                        color = TranslucentGlass,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.padding(end = 6.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        if (isLive) {
+                            Surface(
+                                color = LiveBadgeRed,
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "LIVE",
+                                        color = Color.White,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        // Quality Selector Button
+                        IconButton(
+                            onClick = { showQualityDialog = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(TranslucentGlass)
+                                .testTag("quality_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.HighQuality,
                                 contentDescription = "Quality",
                                 tint = Color.White,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = currentQuality,
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
+                        }
+
+                        // Mute/Unmute Button
+                        IconButton(
+                            onClick = {
+                                isMuted = !isMuted
+                                activePlayer.volume = if (isMuted) 0f else 1f
+                            },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(TranslucentGlass)
+                                .testTag("mute_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = if (isMuted) "Unmute" else "Mute",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
-
-                    // Mute/Unmute
-                    IconButton(
-                        onClick = {
-                            isMuted = !isMuted
-                            exoPlayer.volume = if (isMuted) 0f else 1f
-                        },
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(TranslucentGlass)
-                    ) {
-                        Icon(
-                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Volume",
-                            tint = Color.White
-                        )
-                    }
                 }
 
-                // Center Play / Previous / Next / Reload Controls
+                // Center Playback Controls
                 Row(
                     modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (onPreviousChannel != null) {
                         IconButton(
@@ -495,9 +487,9 @@ fun ExoVideoPlayer(
                     IconButton(
                         onClick = {
                             if (isPlaying) {
-                                exoPlayer.pause()
+                                activePlayer.pause()
                             } else {
-                                exoPlayer.play()
+                                activePlayer.play()
                             }
                         },
                         modifier = Modifier
@@ -535,8 +527,9 @@ fun ExoVideoPlayer(
                     // Reload Button
                     IconButton(
                         onClick = {
-                            exoPlayer.prepare()
-                            exoPlayer.play()
+                            coroutineScope.launch {
+                                PlayerManager.prepareAndPlay(context, currentStreamUrl, autoPlay)
+                            }
                         },
                         modifier = Modifier
                             .size(44.dp)
@@ -546,7 +539,7 @@ fun ExoVideoPlayer(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
-                            contentDescription = "Reload",
+                            contentDescription = "Reload Stream",
                             tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )
@@ -557,94 +550,75 @@ fun ExoVideoPlayer(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .align(Alignment.BottomStart)
+                        .align(Alignment.BottomCenter)
                         .padding(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    when (playerStatusText) {
-                                        "Playing" -> Color(0xFF10B981)
-                                        "Buffering", "Loading..." -> Color(0xFFF59E0B)
-                                        "Paused" -> Color.Gray
-                                        else -> RedPrimary
-                                    }
-                                )
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = playerStatusText,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.testTag("player_status_badge")
-                        )
-                    }
+                    Text(
+                        text = if (isUsingFallback) "Backup Stream (720p HD)" else "Live Stream ($currentQuality)",
+                        color = Color.LightGray,
+                        fontSize = 11.sp
+                    )
 
-                    // Fullscreen Toggle Button
                     if (onToggleFullscreen != null) {
                         IconButton(
                             onClick = onToggleFullscreen,
                             modifier = Modifier
+                                .size(36.dp)
                                 .clip(CircleShape)
                                 .background(TranslucentGlass)
                                 .testTag("fullscreen_button")
                         ) {
                             Icon(
                                 imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                contentDescription = "Fullscreen",
-                                tint = Color.White
+                                contentDescription = if (isFullscreen) "Exit Fullscreen" else "Fullscreen",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
             }
         }
+    }
 
-        // Quality Dialog Modal
-        if (showQualityDialog) {
-            AlertDialog(
-                onDismissRequest = { showQualityDialog = false },
-                title = { Text("Select Stream Quality", color = Color.White) },
-                text = {
-                    Column {
-                        listOf("Auto", "1080p Full HD", "720p HD", "480p SD").forEach { quality ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        currentQuality = quality.split(" ").first()
-                                        showQualityDialog = false
-                                    }
-                                    .padding(vertical = 12.dp, horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = currentQuality == quality.split(" ").first(),
-                                    onClick = {
-                                        currentQuality = quality.split(" ").first()
-                                        showQualityDialog = false
-                                    },
-                                    colors = RadioButtonDefaults.colors(selectedColor = RedPrimary)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(quality, color = Color.White)
-                            }
+    // Quality Selection Dialog
+    if (showQualityDialog) {
+        AlertDialog(
+            onDismissRequest = { showQualityDialog = false },
+            title = { Text("Video Quality", fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    listOf("Auto", "1080p Full HD", "720p HD", "480p SD", "360p Low").forEach { quality ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    currentQuality = quality
+                                    showQualityDialog = false
+                                }
+                                .padding(vertical = 12.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = (currentQuality == quality),
+                                onClick = {
+                                    currentQuality = quality
+                                    showQualityDialog = false
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = quality, fontSize = 14.sp)
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showQualityDialog = false }) {
-                        Text("Close", color = RedPrimary)
-                    }
-                },
-                containerColor = Color(0xFF161F33)
-            )
-        }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQualityDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }
