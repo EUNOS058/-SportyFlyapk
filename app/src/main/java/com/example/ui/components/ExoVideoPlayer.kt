@@ -95,8 +95,8 @@ fun ExoVideoPlayer(
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Mobile Safari/537.36 SportyFly/1.0")
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(20000)
-            .setReadTimeoutMs(20000)
+            .setConnectTimeoutMs(8000) // 8 second connection timeout to prevent UI freezes on dead streams
+            .setReadTimeoutMs(8000)    // 8 second read timeout
             .setDefaultRequestProperties(
                 mapOf(
                     "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/118.0.0.0 Mobile Safari/537.36 SportyFly/1.0",
@@ -133,8 +133,8 @@ fun ExoVideoPlayer(
         exoPlayer.playWhenReady = autoPlay
     }
 
-    // Attach listener
-    DisposableEffect(exoPlayer) {
+    // Properly attach listener and release ExoPlayer cleanly on dispose to prevent UI thread blocking
+    DisposableEffect(context) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
@@ -172,7 +172,8 @@ fun ExoVideoPlayer(
                 val causeMsg = error.cause?.message ?: error.message ?: "Network or source unavailable"
                 val isUnknownHost = error.cause is java.net.UnknownHostException || 
                                    causeMsg.contains("UnknownHostException", ignoreCase = true) ||
-                                   causeMsg.contains("no network", ignoreCase = true)
+                                   causeMsg.contains("no network", ignoreCase = true) ||
+                                   causeMsg.contains("timeout", ignoreCase = true)
 
                 // If primary stream failed with network/host error, try backup stream automatically
                 if (!isUsingFallback && currentStreamUrl != com.example.data.sample.SampleChannels.SAMPLE_HLS_BD_1) {
@@ -192,7 +193,8 @@ fun ExoVideoPlayer(
                                     error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
                                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                                     error.errorCode == PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED ||
-                                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED
+                                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
 
                 if (isUnavailable) {
                     playerStatusText = "Stream unavailable"
@@ -207,6 +209,8 @@ fun ExoVideoPlayer(
 
         onDispose {
             exoPlayer.removeListener(listener)
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
             exoPlayer.release()
         }
     }
@@ -241,6 +245,9 @@ fun ExoVideoPlayer(
                 if (playerView.player != exoPlayer) {
                     playerView.player = exoPlayer
                 }
+            },
+            onRelease = { playerView ->
+                playerView.player = null
             },
             modifier = Modifier
                 .fillMaxSize()

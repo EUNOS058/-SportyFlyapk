@@ -8,6 +8,7 @@ import com.example.data.model.Channel
 import com.example.data.repository.ChannelRepository
 import com.example.data.repository.SettingsRepository
 import com.example.data.repository.UserSettings
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -54,7 +55,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         // Asynchronously refresh open-source Bangladesh & India M3U playlists
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             channelRepository.refreshM3uPlaylists()
         }
 

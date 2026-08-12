@@ -10,8 +10,8 @@ import kotlinx.coroutines.withContext
 object M3uParser {
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(12, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .build()
@@ -34,7 +34,7 @@ object M3uParser {
         }
     }
 
-    fun parseM3uContent(m3uContent: String, country: String, defaultLanguage: String): List<Channel> {
+    suspend fun parseM3uContent(m3uContent: String, country: String, defaultLanguage: String): List<Channel> = withContext(Dispatchers.IO) {
         val channels = mutableListOf<Channel>()
         val lines = m3uContent.lines()
 
@@ -95,7 +95,7 @@ object M3uParser {
                 currentDisplayName = null
             }
         }
-        return channels
+        channels
     }
 
     private fun extractAttribute(line: String, attrName: String): String? {
